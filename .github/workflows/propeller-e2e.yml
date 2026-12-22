@@ -2,7 +2,10 @@ name: Propeller E2E
 
 # Full Linux pipeline using the committed prebuilt generate_propeller_profiles:
 # instrumented build -> .profdata -> FREQUENCIES_PROTO -> Propeller cc/ld
-# profiles -> PGO-only vs PGO+Propeller benchmark.
+# profiles -> three-way benchmark:
+#   #1 baseline (No PGO + No Propeller)
+#   #2 Propeller-only (No PGO + our Propeller profile)
+#   #3 PGO+Propeller (PGO + our Propeller profile)
 #
 # The prebuilt binary lives in tools/prebuilt/linux-x86_64 and was extracted
 # from a distribution package of google/llvm-propeller, so this workflow does
@@ -28,7 +31,7 @@ env:
 
 jobs:
   end-to-end:
-    name: Linux iPGO -> Propeller -> benchmark
+    name: Linux iPGO -> Propeller -> three-way benchmark
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -71,7 +74,7 @@ jobs:
           GENERATE_PROPELLER_PROFILES: ${{ github.workspace }}/tools/prebuilt/linux-x86_64/generate_propeller_profiles
           PROFILE_ITERS: "2000000"
           BENCH_ITERS: "10000000"
-          BENCH_RUNS: "5"
+          BENCH_RUNS: "7"
           BENCH_WARMUP: "1"
         run: workflow/run_workflow.sh
 
@@ -84,16 +87,33 @@ jobs:
             bench_cc_profile.txt \
             bench_ld_profile.txt \
             benchmark_summary.txt \
-            times_pgo_only.txt \
-            times_pgo_propeller.txt
+            times_baseline.txt \
+            times_propeller_only.txt \
+            times_pgo_propeller.txt \
+            baseline.output \
+            propeller_only.output \
+            pgo_propeller.output \
+            bench_baseline \
+            bench_propeller_only \
+            bench_pgo_propeller \
+            layout/baseline.sections.txt \
+            layout/baseline.symbols.txt \
+            layout/propeller_only.sections.txt \
+            layout/propeller_only.symbols.txt \
+            layout/pgo_propeller.sections.txt \
+            layout/pgo_propeller.symbols.txt
           do
             if [ ! -s "workflow-out/$f" ]; then
               echo "error: missing or empty workflow-out/$f" >&2
               exit 1
             fi
           done
+          cmp workflow-out/baseline.output workflow-out/propeller_only.output
+          cmp workflow-out/baseline.output workflow-out/pgo_propeller.output
           grep -q '^output: iterations=10000000 checksum=' workflow-out/benchmark_summary.txt
-          grep -q '^speedup (PGO-only median / PGO+Propeller median): ' workflow-out/benchmark_summary.txt
+          grep -q '^speedup #2 propeller-only vs #1 baseline ' workflow-out/benchmark_summary.txt
+          grep -q '^speedup #3 pgo+propeller vs #1 baseline ' workflow-out/benchmark_summary.txt
+          grep -q '^speedup #3 pgo+propeller vs #2 propeller-only ' workflow-out/benchmark_summary.txt
           python - <<'PY'
           from pathlib import Path
           from ipgo2propeller.proto import decode_branch_frequencies
@@ -122,6 +142,14 @@ jobs:
             workflow-out/bench_ld_profile.txt
             workflow-out/tool_versions.txt
             workflow-out/profile_run.txt
-            workflow-out/times_pgo_only.txt
+            workflow-out/times_baseline.txt
+            workflow-out/times_propeller_only.txt
             workflow-out/times_pgo_propeller.txt
+            workflow-out/baseline.output
+            workflow-out/propeller_only.output
+            workflow-out/pgo_propeller.output
+            workflow-out/bench_baseline
+            workflow-out/bench_propeller_only
+            workflow-out/bench_pgo_propeller
+            workflow-out/layout/
           if-no-files-found: ignore
