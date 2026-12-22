@@ -453,43 +453,38 @@ exactly flow-balanced.
   `--help` output was exercised.
 - The full Linux pipeline runs in GitHub Actions on `ubuntu-24.04`:
   - `ci.yml` (`linux-ipgo`) runs the LLVM 20 conversion-only smoke test.
-  - `propeller-e2e.yml` runs the complete four-way pipeline with the
+  - `propeller-e2e.yml` runs the complete three-way pipeline with the
     committed prebuilt and Clang/LLD/LLVM 23.1.8. In run
-    [`51027941058`](https://github.com/irqshake/ipgo2propeller/actions/runs/51027941058)
+    [`51029825390`](https://github.com/irqshake/ipgo2propeller/actions/runs/51029825390)
     the converter emitted 85 taken edges and 21 not-taken branches (71 basic
     blocks, 14/14 functions), and the real `generate_propeller_profiles`
     parsed them into 14 CFGs, 71 nodes, and 108 edges while improving its
     ext-TSP layout score (+1.4% intra-function, +0.8% inter-function). All
-    four binaries produced the same output checksum (`7529e461`).
+    three binaries produced the same output checksum (`7529e461`).
   - Layout dumps confirm the rebuilds were applied: the baseline has one
-    `.text` section with functions in source order; #4 PGO-only has PGO's own
+    `.text` section with functions in source order; #3 PGO-only has PGO's own
     `.text` + `.text.hot` split (large cold functions in `.text`, `main` and
     handlers in `.text.hot`, still source order) without Propeller profiles;
-    #2 and #3 each have `.text`, `.text.hot`, and `.text.split`, and their
+    #2 PGO+Propeller has `.text`, `.text.hot`, and `.text.split`, and its
     `nm -n` symbol order matches `bench_ld_profile.txt` exactly (`main`,
     `handle_c`, `handle_d`, `handle_e`, `e_hot`, `handle_f`, `cold_cleanup`,
-    `e_cold`, `handle_a`, `handle_b`, `chain_a`..`chain_d`). `.text` size:
-    baseline 0x489c; #4 PGO-only `.text` 0x1932 + `.text.hot` 0x2f3c; #2
-    `.text.hot` 0x479c + `.text.split` 0x3f; #3 `.text.hot` 0x475c +
-    `.text.split` 0x31.
-  - Four-way benchmark (7 interleaved, rotating-order rounds at 10,000,000
+    `e_cold`, `handle_a`, `handle_b`, `chain_a`..`chain_d`, then `main.cold`
+    in `.text.split`). `.text` size: baseline 0x489c; #3 PGO-only `.text`
+    0x1932 + `.text.hot` 0x2f3c; #2 `.text.hot` 0x475c + `.text.split` 0x31.
+  - Three-way benchmark (7 interleaved, rotating-order rounds at 10,000,000
     iterations on `examples/bench.c`):
 
     | Config | Median (ms) | Mean (ms) | Stdev (ms) | Speedup vs #1 | Rounds won |
     | --- | ---: | ---: | ---: | ---: | ---: |
-    | #1 baseline (No PGO + No Propeller) | 278.09 | 278.12 | 0.25 | — | — |
-    | #2 Propeller-only (No PGO + our profile) | 284.51 | 284.49 | 0.24 | 0.977x | 0/7 |
-    | #3 PGO+Propeller (PGO + our profile) | 269.47 | 269.55 | 0.34 | 1.032x | 7/7 |
-    | #4 PGO-only (PGO + No Propeller) | 277.68 | 278.08 | 1.03 | 1.001x | 5/7 |
+    | #1 baseline (No PGO + No Propeller) | 276.13 | 276.51 | 0.74 | — | — |
+    | #2 PGO+Propeller (PGO + our profile) | 272.64 | 272.67 | 0.29 | 1.013x | 7/7 |
+    | #3 PGO-only (PGO + No Propeller) | 273.70 | 273.70 | 0.19 | 1.009x | 7/7 |
 
-    Additional comparisons: **#3 vs #4 = 1.030x (7/7 rounds)** — with the
-    PGO-only reference added, this isolates Propeller on top of PGO and shows
-    a ~3.0% wall-time gain; #3 vs #2 = 1.056x (7/7). On this workload PGO
-    alone (#4 vs #1) was flat (1.001x), while our Propeller profile applied
-    to the non-PGO build regressed by ~2.3% (0.977x) despite the layout being
-    applied (likely because the PGO-derived block order does not match the
-    non-PGO CFG). This is a small demo workload; treat the percentages as a
-    pipeline sanity check, not a general speedup claim.
+    **#2 vs #3 = 1.004x (7/7 rounds)** — with the PGO-only reference, this
+    isolates Propeller on top of PGO. On this workload PGO alone (#3 vs #1)
+    improved by ~0.9% and PGO+Propeller by ~1.3%. This is a small demo
+    workload, and absolute times and ratios vary across CI runners; treat the
+    percentages as a pipeline sanity check, not a general speedup claim.
 
 ## Limitations and notes
 
