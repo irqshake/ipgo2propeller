@@ -1,0 +1,179 @@
+name: Build Propeller Prebuilt
+
+# Builds generate_propeller_profiles from google/llvm-propeller and refreshes
+# tools/prebuilt/linux-x86_64/generate_propeller_profiles on main. The E2E
+# workflow uses that committed binary instead of rebuilding Propeller + LLVM
+# on every run. Trigger manually when updating the pinned Propeller commit.
+
+on:
+  workflow_dispatch:
+    inputs:
+      propeller_commit:
+        description: "google/llvm-propeller commit to build"
+        required: true
+        default: "e53c1194ace6308822a3736626dc50bb89013205"
+      update_main:
+        description: "Commit the stripped binary and metadata to main"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-propeller-prebuilt
+  cancel-in-progress: false
+
+env:
+  PROPELLER_REPO: google/llvm-propeller
+  PROPELLER_COMMIT: ${{ inputs.propeller_commit }}
+  PREBUILT_DIR: tools/prebuilt/linux-x86_64
+  PREBUILT_BIN: tools/prebuilt/linux-x86_64/generate_propeller_profiles
+
+jobs:
+  build:
+    name: Build generate_propeller_profiles (Linux x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout main repo
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Install LLVM 20 and build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            wget lsb-release software-properties-common gnupg \
+            ninja-build libelf-dev libssl-dev libzstd-dev ccache
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 20
+          sudo apt-get install -y clang-20 lld-20 llvm-20
+          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
+
+      - name: Checkout llvm-propeller
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.PROPELLER_REPO }}
+          ref: ${{ inputs.propeller_commit }}
+          path: llvm-propeller
+
+      - name: Cache ccache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: propeller-ccache-${{ runner.os }}-${{ inputs.propeller_commit }}-${{ github.run_id }}
+          restore-keys: |
+            propeller-ccache-${{ runner.os }}-${{ inputs.propeller_commit }}-
+            propeller-ccache-${{ runner.os }}-
+
+      - name: Configure llvm-propeller
+        working-directory: llvm-propeller
+        run: |
+          ccache --max-size=2G
+          cmake -G Ninja -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-20 \
+            -DCMAKE_CXX_COMPILER=clang++-20 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
+            -DLLVM_TARGETS_TO_BUILD=X86
+
+      - name: Build generate_propeller_profiles
+        working-directory: llvm-propeller
+        run: |
+          ccache --zero-stats
+          ninja -C build generate_propeller_profiles
+          ccache --show-stats
+
+      - name: Strip and package prebuilt binary
+        run: |
+          set -euo pipefail
+          mkdir -p "$PREBUILT_DIR"
+          cp llvm-propeller/build/generate_propeller_profiles "$PREBUILT_BIN"
+          llvm-strip --strip-all "$PREBUILT_BIN"
+          chmod +x "$PREBUILT_BIN"
+
+          SIZE=$(stat -c %s "$PREBUILT_BIN")
+          SHA=$(sha256sum "$PREBUILT_BIN" | awk '{print $1}')
+          LLVM_COMMIT=$(sed -n 's/^set(_LLVM_HASH \([0-9a-f]*\))$/\1/p' llvm-propeller/CMake/LLVM/LLVM.cmake)
+          BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo "Stripped size: ${SIZE} bytes"
+          echo "SHA-256: ${SHA}"
+          echo "LLVM commit: ${LLVM_COMMIT}"
+          if [ "$SIZE" -ge 90000000 ]; then
+            echo "error: prebuilt binary is too large for a plain git file (${SIZE} bytes)" >&2
+            exit 1
+          fi
+
+          cat > "$PREBUILT_DIR/metadata.json" <<EOF
+          {
+            "name": "generate_propeller_profiles",
+            "platform": "linux-x86_64",
+            "propeller_repository": "https://github.com/${PROPELLER_REPO}",
+            "propeller_commit": "${PROPELLER_COMMIT}",
+            "llvm_commit": "${LLVM_COMMIT}",
+            "built_on": "${BUILD_DATE}",
+            "size_bytes": ${SIZE},
+            "sha256": "${SHA}",
+            "built_with": "clang-20, Ubuntu 24.04 GitHub Actions runner"
+          }
+          EOF
+
+          cat > "$PREBUILT_DIR/README.md" <<EOF
+          # Prebuilt generate_propeller_profiles (Linux x86-64)
+
+          This directory contains a stripped prebuilt of generate_propeller_profiles
+          from google/llvm-propeller, committed so that CI workflows do not have to
+          compile LLVM and Propeller on every run.
+
+          - Propeller commit: ${PROPELLER_COMMIT}
+          - LLVM commit fetched by Propeller's CMake: ${LLVM_COMMIT}
+          - Built on: ${BUILD_DATE}
+          - Built with: Clang 20, Ubuntu 24.04 GitHub Actions runner
+          - Size: ${SIZE} bytes
+          - SHA-256: ${SHA}
+
+          Rebuild or refresh this directory with the "Build Propeller Prebuilt"
+          workflow (.github/workflows/build-propeller-prebuilt.yml). The workflow
+          commits the new binary, metadata, checksum and this README to main when
+          the update_main input is enabled.
+
+          Verify the binary from the repository root:
+
+              sha256sum -c tools/prebuilt/linux-x86_64/generate_propeller_profiles.sha256
+          EOF
+
+          sha256sum "$PREBUILT_BIN" > "$PREBUILT_DIR/generate_propeller_profiles.sha256"
+          ls -l "$PREBUILT_DIR"
+
+      - name: Upload prebuilt artifact
+        if: ${{ success() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: generate-propeller-profiles-linux-x86_64
+          path: tools/prebuilt/linux-x86_64/
+          if-no-files-found: error
+
+      - name: Commit prebuilt to main
+        if: ${{ success() && inputs.update_main }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add \
+            "$PREBUILT_BIN" \
+            "$PREBUILT_DIR/README.md" \
+            "$PREBUILT_DIR/metadata.json" \
+            "$PREBUILT_DIR/generate_propeller_profiles.sha256"
+          if git diff --cached --quiet; then
+            echo "Prebuilt binary and metadata are unchanged; nothing to commit."
+          else
+            git commit -m "Update prebuilt generate_propeller_profiles (llvm-propeller ${PROPELLER_COMMIT:0:12})"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
