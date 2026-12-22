@@ -15,15 +15,13 @@
 #      BranchFrequenciesProto binary with ipgo2propeller.
 #   6. Run generate_propeller_profiles --profile_type=FREQUENCIES_PROTO to get
 #      cc_profile (cluster/BB layout) and ld_profile (symbol order).
-#   7. Build the No-PGO + Propeller-profile binary: same basic-block sections
-#      list and symbol ordering, without -fprofile-use.
-#   8. Build the PGO + Propeller-profile binary (#3).
-#   9. Build the PGO-only binary (#4): -fprofile-use without Propeller profiles.
-#  10. Verify all four binaries produce the same output and dump their layout
+#   7. Build the PGO + Propeller-profile binary (#2).
+#   8. Build the PGO-only binary (#3): -fprofile-use without Propeller profiles.
+#   9. Verify all three binaries produce the same output and dump their layout
 #      (readelf sections, nm symbols) for inspection.
-#  11. Benchmark #1 baseline, #2 Propeller-only, #3 PGO+Propeller, and
-#      #4 PGO-only in interleaved rounds and report per-config stats plus
-#      speedup ratios (including #3 vs #4 to isolate Propeller on top of PGO).
+#  10. Benchmark #1 baseline, #2 PGO+Propeller, and #3 PGO-only in interleaved
+#      rounds and report per-config stats plus speedup ratios (including
+#      #2 vs #3 to isolate Propeller on top of PGO).
 #
 # Prerequisites:
 #   - Linux x86-64 with clang (LLVM 19 or newer, Propeller-capable),
@@ -168,13 +166,11 @@ FREQ_PB="$OUT_DIR/bench.frequencies.pb"
 FREQ_TXT="$OUT_DIR/bench.frequencies.txtproto"
 CC_PROFILE="$OUT_DIR/bench_cc_profile.txt"
 LD_PROFILE="$OUT_DIR/bench_ld_profile.txt"
-PROPELLER_ONLY_BIN="$OUT_DIR/bench_propeller_only"
 PROPELLER_BIN="$OUT_DIR/bench_pgo_propeller"
 PGO_ONLY_BIN="$OUT_DIR/bench_pgo_only"
 LAYOUT_DIR="$OUT_DIR/layout"
 SUMMARY="$OUT_DIR/benchmark_summary.txt"
 TIMES_BASELINE="$OUT_DIR/times_baseline.txt"
-TIMES_PROPELLER_ONLY="$OUT_DIR/times_propeller_only.txt"
 TIMES_PGO_PROPELLER="$OUT_DIR/times_pgo_propeller.txt"
 TIMES_PGO_ONLY="$OUT_DIR/times_pgo_only.txt"
 
@@ -189,7 +185,7 @@ TIMES_PGO_ONLY="$OUT_DIR/times_pgo_only.txt"
 # ---------------------------------------------------------------------------
 # 1. Plain baseline (No PGO + No Propeller)
 # ---------------------------------------------------------------------------
-info "1/11 Building baseline binary (No PGO + No Propeller)"
+info "1/10 Building baseline binary (No PGO + No Propeller)"
 # shellcheck disable=SC2086
 "$CC" $OPT_FLAGS -g -fdebug-info-for-profiling \
   -funique-internal-linkage-names \
@@ -198,7 +194,7 @@ info "1/11 Building baseline binary (No PGO + No Propeller)"
 # ---------------------------------------------------------------------------
 # 2. Instrumented build + profile collection
 # ---------------------------------------------------------------------------
-info "2/11 Building instrumented binary (frontend coverage instrumentation)"
+info "2/10 Building instrumented binary (frontend coverage instrumentation)"
 # Use the same unique internal linkage names as the optimized builds so that
 # the collected profile's function names line up with -fprofile-use.
 # shellcheck disable=SC2086
@@ -207,7 +203,7 @@ info "2/11 Building instrumented binary (frontend coverage instrumentation)"
   -fprofile-instr-generate -fcoverage-mapping \
   "$SRC" -o "$INSTRUMENTED_BIN"
 
-info "3/11 Collecting profile ($PROFILE_ITERS iterations) and merging"
+info "3/10 Collecting profile ($PROFILE_ITERS iterations) and merging"
 rm -rf "$PROFRAW_DIR"
 mkdir -p "$PROFRAW_DIR"
 LLVM_PROFILE_FILE="$PROFRAW_DIR/bench_%p.profraw" \
@@ -223,9 +219,9 @@ info "Exporting source regions/branches with llvm-cov"
 # ---------------------------------------------------------------------------
 # 3. PGO-optimized profile binary with basic-block address map
 # ---------------------------------------------------------------------------
-info "4/11 Building PGO-optimized binary with -fbasic-block-address-map"
+info "4/10 Building PGO-optimized binary with -fbasic-block-address-map"
 # This is the binary Propeller computes the layout for (analysis input only;
-# it is not one of the four benchmarked configurations).
+# it is not one of the three benchmarked configurations).
 # shellcheck disable=SC2086
 "$CC" $OPT_FLAGS -g -fdebug-info-for-profiling \
   -funique-internal-linkage-names \
@@ -236,7 +232,7 @@ info "4/11 Building PGO-optimized binary with -fbasic-block-address-map"
 # ---------------------------------------------------------------------------
 # 4. Convert iPGO data -> Propeller BranchFrequenciesProto
 # ---------------------------------------------------------------------------
-info "5/11 Converting instrumentation profile to FREQUENCIES_PROTO"
+info "5/10 Converting instrumentation profile to FREQUENCIES_PROTO"
 "$PYTHON" -m ipgo2propeller convert \
   --cov-json "$COV_JSON" \
   --binary "$PROFILE_BIN" \
@@ -261,7 +257,7 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Generate Propeller cc/ld profiles
 # ---------------------------------------------------------------------------
-info "6/11 Running generate_propeller_profiles (FREQUENCIES_PROTO)"
+info "6/10 Running generate_propeller_profiles (FREQUENCIES_PROTO)"
 "$GENERATE_PROPELLER_PROFILES" \
   --binary="$PROFILE_BIN" \
   --profile="$FREQ_PB" \
@@ -272,23 +268,9 @@ info "6/11 Running generate_propeller_profiles (FREQUENCIES_PROTO)"
 [[ -s "$LD_PROFILE" ]] || die "generate_propeller_profiles did not produce $LD_PROFILE"
 
 # ---------------------------------------------------------------------------
-# 6. Build the No-PGO + Propeller-profile binary, then PGO + Propeller
+# 6. Build the PGO+Propeller and PGO-only binaries
 # ---------------------------------------------------------------------------
-info "7/11 Building No-PGO + Propeller-profile binary (#2)"
-# Same compiler/linker flags and Propeller cc/ld profiles as the PGO+Propeller
-# build, but without -fprofile-use: this isolates the effect of the Propeller
-# layout derived from our converted profile.
-# shellcheck disable=SC2086
-"$CC" $OPT_FLAGS -g -fdebug-info-for-profiling \
-  -funique-internal-linkage-names \
-  -fbasic-block-sections=list="$CC_PROFILE" \
-  "$SRC" -fuse-ld=lld \
-  -Wl,--symbol-ordering-file="$LD_PROFILE" \
-  -Wl,--no-warn-symbol-ordering \
-  $LDFLAGS_COMMON \
-  -o "$PROPELLER_ONLY_BIN"
-
-info "8/11 Building PGO + Propeller binary (#3)"
+info "7/10 Building PGO + Propeller binary (#2)"
 # shellcheck disable=SC2086
 "$CC" $OPT_FLAGS -g -fdebug-info-for-profiling \
   -funique-internal-linkage-names \
@@ -300,9 +282,9 @@ info "8/11 Building PGO + Propeller binary (#3)"
   $LDFLAGS_COMMON \
   -o "$PROPELLER_BIN"
 
-info "9/11 Building PGO-only binary (#4, PGO + No Propeller)"
+info "8/10 Building PGO-only binary (#3, PGO + No Propeller)"
 # Same PGO build as PROFILE_BIN but without -fbasic-block-address-map or the
-# Propeller cc/ld profiles; comparing #3 against #4 isolates Propeller on top
+# Propeller cc/ld profiles; comparing #2 against #3 isolates Propeller on top
 # of PGO.
 # shellcheck disable=SC2086
 "$CC" $OPT_FLAGS -g -fdebug-info-for-profiling \
@@ -313,17 +295,15 @@ info "9/11 Building PGO-only binary (#4, PGO + No Propeller)"
 # ---------------------------------------------------------------------------
 # 7. Correctness check + layout dumps
 # ---------------------------------------------------------------------------
-info "10/11 Verifying identical program output and dumping layout"
+info "9/10 Verifying identical program output and dumping layout"
 BASELINE_OUTPUT="$("$BASELINE_BIN" "$BENCH_ITERS")"
-PROPELLER_ONLY_OUTPUT="$("$PROPELLER_ONLY_BIN" "$BENCH_ITERS")"
 PROPELLER_OUTPUT="$("$PROPELLER_BIN" "$BENCH_ITERS")"
 PGO_ONLY_OUTPUT="$("$PGO_ONLY_BIN" "$BENCH_ITERS")"
 echo "baseline:        $BASELINE_OUTPUT"
-echo "propeller-only:  $PROPELLER_ONLY_OUTPUT"
 echo "pgo+propeller:   $PROPELLER_OUTPUT"
 echo "pgo-only:        $PGO_ONLY_OUTPUT"
-if [[ "$PROPELLER_ONLY_OUTPUT" != "$BASELINE_OUTPUT" || "$PROPELLER_OUTPUT" != "$BASELINE_OUTPUT" || "$PGO_ONLY_OUTPUT" != "$BASELINE_OUTPUT" ]]; then
-  die "output mismatch between baseline, Propeller-only, PGO+Propeller, and PGO-only binaries"
+if [[ "$PROPELLER_OUTPUT" != "$BASELINE_OUTPUT" || "$PGO_ONLY_OUTPUT" != "$BASELINE_OUTPUT" ]]; then
+  die "output mismatch between baseline, PGO+Propeller, and PGO-only binaries"
 fi
 
 rm -rf "$LAYOUT_DIR"
@@ -335,7 +315,6 @@ if command -v readelf >/dev/null 2>&1 && command -v nm >/dev/null 2>&1; then
     nm -n "$bin" > "$LAYOUT_DIR/${label}.symbols.txt"
   }
   dump_layout baseline "$BASELINE_BIN"
-  dump_layout propeller_only "$PROPELLER_ONLY_BIN"
   dump_layout pgo_propeller "$PROPELLER_BIN"
   dump_layout pgo_only "$PGO_ONLY_BIN"
   echo "Wrote layout dumps to $LAYOUT_DIR"
@@ -348,12 +327,12 @@ fi
 # ---------------------------------------------------------------------------
 now_ns() { date +%s%N; }
 
-BENCH_LABELS=(baseline propeller_only pgo_propeller pgo_only)
-BENCH_BINS=("$BASELINE_BIN" "$PROPELLER_ONLY_BIN" "$PROPELLER_BIN" "$PGO_ONLY_BIN")
-BENCH_FILES=("$TIMES_BASELINE" "$TIMES_PROPELLER_ONLY" "$TIMES_PGO_PROPELLER" "$TIMES_PGO_ONLY")
+BENCH_LABELS=(baseline pgo_propeller pgo_only)
+BENCH_BINS=("$BASELINE_BIN" "$PROPELLER_BIN" "$PGO_ONLY_BIN")
+BENCH_FILES=("$TIMES_BASELINE" "$TIMES_PGO_PROPELLER" "$TIMES_PGO_ONLY")
 BENCH_COUNT="${#BENCH_LABELS[@]}"
 
-info "11/11 Benchmarking ($BENCH_RUNS interleaved rounds, $BENCH_ITERS iterations each)"
+info "10/10 Benchmarking ($BENCH_RUNS interleaved rounds, $BENCH_ITERS iterations each)"
 for idx in "${!BENCH_LABELS[@]}"; do
   label="${BENCH_LABELS[$idx]}"
   bin="${BENCH_BINS[$idx]}"
@@ -385,12 +364,12 @@ for ((i = 1; i <= BENCH_RUNS; i++)); do
   done
 done
 
-"$PYTHON" - "$TIMES_BASELINE" "$TIMES_PROPELLER_ONLY" "$TIMES_PGO_PROPELLER" \
+"$PYTHON" - "$TIMES_BASELINE" "$TIMES_PGO_PROPELLER" \
   "$TIMES_PGO_ONLY" "$BASELINE_OUTPUT" "$BENCH_RUNS" "$BENCH_ITERS" > "$SUMMARY" <<'PY'
 import statistics
 import sys
 
-base_path, ponly_path, pprop_path, pgoonly_path, output, runs, iters = sys.argv[1:8]
+base_path, pprop_path, pgoonly_path, output, runs, iters = sys.argv[1:7]
 
 
 def load(path):
@@ -399,17 +378,15 @@ def load(path):
 
 
 base = load(base_path)
-ponly = load(ponly_path)
 pprop = load(pprop_path)
 pgoonly = load(pgoonly_path)
 n = int(runs)
-assert len(base) == len(ponly) == len(pprop) == len(pgoonly) == n
+assert len(base) == len(pprop) == len(pgoonly) == n
 
 configs = [
     ("#1 baseline (No PGO + No Propeller)", base),
-    ("#2 propeller-only (No PGO + our Propeller profile)", ponly),
-    ("#3 pgo+propeller (PGO + our Propeller profile)", pprop),
-    ("#4 pgo-only (PGO + No Propeller)", pgoonly),
+    ("#2 pgo+propeller (PGO + our Propeller profile)", pprop),
+    ("#3 pgo-only (PGO + No Propeller)", pgoonly),
 ]
 
 print(f"output: {output}")
@@ -429,35 +406,21 @@ for title, values in configs:
 
 comparisons = [
     (
-        "#2 propeller-only vs #1 baseline",
-        "baseline",
-        "propeller-only",
-        base,
-        ponly,
-    ),
-    (
-        "#3 pgo+propeller vs #1 baseline",
+        "#2 pgo+propeller vs #1 baseline",
         "baseline",
         "pgo+propeller",
         base,
         pprop,
     ),
     (
-        "#4 pgo-only vs #1 baseline",
+        "#3 pgo-only vs #1 baseline",
         "baseline",
         "pgo-only",
         base,
         pgoonly,
     ),
     (
-        "#3 pgo+propeller vs #2 propeller-only",
-        "propeller-only",
-        "pgo+propeller",
-        ponly,
-        pprop,
-    ),
-    (
-        "#3 pgo+propeller vs #4 pgo-only",
+        "#2 pgo+propeller vs #3 pgo-only",
         "pgo-only",
         "pgo+propeller",
         pgoonly,
@@ -482,7 +445,7 @@ PY
 if [[ "$USE_PERF_STAT" == "1" ]]; then
   if command -v perf >/dev/null 2>&1; then
     info "Running perf stat"
-    for pair in "baseline:$BASELINE_BIN" "propeller_only:$PROPELLER_ONLY_BIN" "pgo_propeller:$PROPELLER_BIN" "pgo_only:$PGO_ONLY_BIN"; do
+    for pair in "baseline:$BASELINE_BIN" "pgo_propeller:$PROPELLER_BIN" "pgo_only:$PGO_ONLY_BIN"; do
       label="${pair%%:*}"
       bin="${pair#*:}"
       echo "--- perf stat: $label ---" >> "$SUMMARY"
@@ -505,7 +468,6 @@ echo "  profiled PGO binary:  $PROFILE_BIN"
 echo "  frequencies proto:    $FREQ_PB"
 echo "  cc profile:           $CC_PROFILE"
 echo "  ld profile:           $LD_PROFILE"
-echo "  Propeller-only binary: $PROPELLER_ONLY_BIN"
 echo "  PGO+Propeller binary: $PROPELLER_BIN"
 echo "  PGO-only binary:      $PGO_ONLY_BIN"
 echo "  layout dumps:         $LAYOUT_DIR"

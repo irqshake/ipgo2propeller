@@ -17,9 +17,8 @@ The repository also contains:
 - `examples/bench.c` — a small layout-sensitive C workload for the demo.
 - `workflow/run_workflow.sh` — a Linux end-to-end workflow:
   baseline + instrumented build → `.profdata` → `FREQUENCIES_PROTO` →
-  `generate_propeller_profiles` → four-way benchmark (#1 No PGO + No
-  Propeller, #2 No PGO + our Propeller profile, #3 PGO + our Propeller
-  profile, #4 PGO-only).
+  `generate_propeller_profiles` → three-way benchmark (#1 No PGO + No
+  Propeller, #2 PGO + our Propeller profile, #3 PGO-only).
 - `tools/prebuilt/linux-x86_64/generate_propeller_profiles` — a stripped
   prebuilt of Propeller's profile generator used by the Linux workflow and
   GitHub Actions so LLVM/Propeller do not have to be compiled on every run.
@@ -181,7 +180,7 @@ If your LLVM tools are version-suffixed, override them, e.g.
 `CC=clang-20 LLVM_PROFDATA=llvm-profdata-20 LLVM_COV=llvm-cov-20 workflow/run_workflow.sh`.
 
 The script builds and benchmarks `examples/bench.c`, writing all artifacts to
-`workflow-out/` (override with `OUT_DIR`). It runs eleven stages:
+`workflow-out/` (override with `OUT_DIR`). It runs ten stages:
 
 1. Build the plain **baseline** binary (#1, `bench_baseline`): No PGO and No
    Propeller, using the common optimization/debug/link flags.
@@ -197,34 +196,29 @@ The script builds and benchmarks `examples/bench.c`, writing all artifacts to
    `ipgo2propeller convert`.
 6. Run `generate_propeller_profiles --profile_type=FREQUENCIES_PROTO` to
    produce the compiler (`cc_profile`) and linker (`ld_profile`) profiles.
-7. Build the **Propeller-only** binary (#2, `bench_propeller_only`): No PGO,
-   but compiled with `-fbasic-block-sections=list=<cc_profile>` and linked
-   with lld `--symbol-ordering-file=<ld_profile> --no-warn-symbol-ordering`
-   using our Propeller profiles.
-8. Build the **PGO+Propeller** binary (#3, `bench_pgo_propeller`): adds
-   `-fprofile-use=<profdata>` to the same Propeller build.
-9. Build the **PGO-only** binary (#4, `bench_pgo_only`): `-fprofile-use` with
-   the common flags and **no** Propeller cc/ld profiles. Comparing #3 against
-   #4 isolates Propeller's contribution on top of PGO.
-10. Verify all four binaries print the same checksum and dump their section
-    headers (`readelf -SW`) and sorted symbols (`nm -n`) into
-    `workflow-out/layout/` so the resulting layout can be inspected.
-11. Benchmark the four binaries in `BENCH_RUNS` interleaved rounds with a
+7. Build the **PGO+Propeller** binary (#2, `bench_pgo_propeller`):
+   `-fprofile-use=<profdata>` plus `-fbasic-block-sections=list=<cc_profile>`
+   and lld `--symbol-ordering-file=<ld_profile> --no-warn-symbol-ordering`.
+8. Build the **PGO-only** binary (#3, `bench_pgo_only`): `-fprofile-use` with
+   the common flags and **no** Propeller cc/ld profiles. Comparing #2 against
+   #3 isolates Propeller's contribution on top of PGO.
+9. Verify all three binaries print the same checksum and dump their section
+   headers (`readelf -SW`) and sorted symbols (`nm -n`) into
+   `workflow-out/layout/` so the resulting layout can be inspected.
+10. Benchmark the three binaries in `BENCH_RUNS` interleaved rounds with a
     rotating execution order. The summary reports per-config samples,
-    min/median/mean/stdev, and speedups: #2 vs #1 (does our Propeller profile
-    alone help?), #3 vs #1 (full pipeline vs baseline), #4 vs #1 (PGO alone vs
-    baseline), #3 vs #2 (PGO on top of Propeller-only), and **#3 vs #4**
-    (Propeller on top of PGO), each with per-round paired win counts. With
-    `USE_PERF_STAT=1`, `perf stat` counters are collected for all four configs.
+    min/median/mean/stdev, and speedups: #2 vs #1 (full pipeline vs baseline),
+    #3 vs #1 (PGO alone vs baseline), and **#2 vs #3** (Propeller on top of
+    PGO), each with per-round paired win counts. With `USE_PERF_STAT=1`,
+    `perf stat` counters are collected for all three configs.
 
 Benchmark outputs use stable labels:
 
 | Config | Binary | Timings | Output |
 | --- | --- | --- | --- |
 | #1 baseline (No PGO + No Propeller) | `bench_baseline` | `times_baseline.txt` | `baseline.output` |
-| #2 Propeller-only (No PGO + our Propeller profile) | `bench_propeller_only` | `times_propeller_only.txt` | `propeller_only.output` |
-| #3 PGO+Propeller (PGO + our Propeller profile) | `bench_pgo_propeller` | `times_pgo_propeller.txt` | `pgo_propeller.output` |
-| #4 PGO-only (PGO + No Propeller) | `bench_pgo_only` | `times_pgo_only.txt` | `pgo_only.output` |
+| #2 PGO+Propeller (PGO + our Propeller profile) | `bench_pgo_propeller` | `times_pgo_propeller.txt` | `pgo_propeller.output` |
+| #3 PGO-only (PGO + No Propeller) | `bench_pgo_only` | `times_pgo_only.txt` | `pgo_only.output` |
 
 Useful environment overrides:
 
@@ -399,9 +393,8 @@ Two GitHub Actions workflows are included:
   `tools/prebuilt/linux-x86_64/SHA256SUMS`, checks with `ldd` that all shared
   libraries resolve, and runs the full `workflow/run_workflow.sh` pipeline with
   the committed prebuilt: conversion, Propeller cc/ld profile generation,
-  four-way rebuild (#1 baseline, #2 Propeller-only, #3 PGO+Propeller,
-  #4 PGO-only), identical-output check, layout dumps, and interleaved
-  wall-clock benchmark.
+  three-way rebuild (#1 baseline, #2 PGO+Propeller, #3 PGO-only),
+  identical-output check, layout dumps, and interleaved wall-clock benchmark.
   It validates the generated files and uploads the protobuf, profiles,
   timings, layout dumps, built benchmark binaries, and
   `benchmark_summary.txt`. It does **not** compile llvm-propeller.
@@ -513,13 +506,6 @@ exactly flow-balanced.
   Compiler-version or flag differences that change function symbols, inlining
   or layout make the crosswalk less accurate
   (`--stats` reports matched/unmatched functions and branches).
-- **Propeller-only config (#2)**: the cc/ld profiles are generated from the
-  PGO-optimized address-map binary, then applied to a build without
-  `-fprofile-use`. Function names line up through
-  `-funique-internal-linkage-names`, but inlining and block IDs can differ
-  because PGO is absent, so `-fbasic-block-sections=list=` may only partially
-  match the non-PGO binary. The workflow reports whether that configuration
-  changes placement and timing.
 - **Program-entry functions**: Propeller infers fallthroughs from incoming
   taken edges. A function entered from outside the profiled binary (e.g. `main`
   invoked by libc startup, or a function called from unmatched `_start`) has no
