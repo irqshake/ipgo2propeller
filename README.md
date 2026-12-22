@@ -454,18 +454,39 @@ exactly flow-balanced.
   `--help` output was exercised.
 - The full Linux pipeline runs in GitHub Actions on `ubuntu-24.04`:
   - `ci.yml` (`linux-ipgo`) runs the LLVM 20 conversion-only smoke test.
-  - `propeller-e2e.yml` runs the complete pipeline with the committed prebuilt
-    and Clang/LLD/LLVM 23.1.8. In run
-    [`51020021653`](https://github.com/irqshake/ipgo2propeller/actions/runs/51020021653)
+  - `propeller-e2e.yml` runs the complete three-way pipeline with the
+    committed prebuilt and Clang/LLD/LLVM 23.1.8. In run
+    [`51024587955`](https://github.com/irqshake/ipgo2propeller/actions/runs/51024587955)
     the converter emitted 85 taken edges and 21 not-taken branches (71 basic
     blocks, 14/14 functions), and the real `generate_propeller_profiles`
     parsed them into 14 CFGs, 71 nodes, and 108 edges while improving its
-    ext-TSP layout score (+1.4% intra-function, +0.8% inter-function). The
-    PGO-only and PGO+Propeller binaries produced the same output checksum
-    (`7529e461`). On the tiny `examples/bench.c` workload the median wall time
-    was 258.63 ms (PGO-only) vs 262.39 ms (PGO+Propeller), i.e. 0.986x — the
-    demo validates the end-to-end integration, not a speedup on this small
-    benchmark.
+    ext-TSP layout score (+1.4% intra-function, +0.8% inter-function). All
+    three binaries produced the same output checksum (`7529e461`).
+  - Layout dumps confirm the Propeller rebuilds were applied: the baseline has
+    one `.text` section with functions in source order, while #2 and #3 each
+    have `.text`, `.text.hot`, and `.text.split`, and their `nm -n` symbol
+    order matches `bench_ld_profile.txt` exactly (`main`, `handle_c`,
+    `handle_d`, `handle_e`, `e_hot`, `handle_f`, `cold_cleanup`, `e_cold`,
+    `handle_a`, `handle_b`, `chain_a`..`chain_d`). `.text` size: baseline
+    0x489c; #2 `.text.hot` 0x479c + `.text.split` 0x3f; #3 `.text.hot` 0x475c
+    + `.text.split` 0x31.
+  - Three-way benchmark (7 interleaved, rotating-order rounds at 10,000,000
+    iterations on `examples/bench.c`):
+
+    | Config | Median (ms) | Mean (ms) | Stdev (ms) | Speedup vs #1 | Rounds won |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | #1 baseline (No PGO + No Propeller) | 278.73 | 279.12 | 1.20 | — | — |
+    | #2 Propeller-only (No PGO + our profile) | 285.01 | 285.00 | 0.39 | 0.978x | 0/7 |
+    | #3 PGO+Propeller (PGO + our profile) | 269.84 | 269.95 | 0.28 | 1.033x | 7/7 |
+
+    #3 vs #2 is 1.056x (7/7 rounds). On this workload, feeding our
+    PGO-derived Propeller profile to a non-PGO build **regressed** wall time
+    by about 2.2% despite the layout being applied; the PGO+Propeller build
+    was 3.3% faster than the plain baseline. Because PGO-only is not one of
+    the three benchmarked configs, the #3 result includes both PGO and
+    Propeller effects and does not by itself isolate Propeller's contribution
+    on top of PGO. This is a small demo workload; treat the percentages as a
+    pipeline sanity check, not a general speedup claim.
 
 ## Limitations and notes
 
