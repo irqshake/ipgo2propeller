@@ -17,8 +17,9 @@ The repository also contains:
 - `examples/bench.c` — a small layout-sensitive C workload for the demo.
 - `workflow/run_workflow.sh` — a Linux end-to-end workflow:
   baseline + instrumented build → `.profdata` → `FREQUENCIES_PROTO` →
-  `generate_propeller_profiles` → three-way benchmark (#1 No PGO + No
-  Propeller, #2 PGO + our Propeller profile, #3 PGO-only).
+  `generate_propeller_profiles` → four-way benchmark (#1 No PGO + No
+  Propeller, #2 PGO + our Propeller profile, #3 PGO-only, #4 Propeller-only
+  with profiles generated from a matching No-PGO address-map binary).
 - `tools/prebuilt/linux-x86_64/generate_propeller_profiles` — a stripped
   prebuilt of Propeller's profile generator used by the Linux workflow and
   GitHub Actions so LLVM/Propeller do not have to be compiled on every run.
@@ -180,7 +181,7 @@ If your LLVM tools are version-suffixed, override them, e.g.
 `CC=clang-20 LLVM_PROFDATA=llvm-profdata-20 LLVM_COV=llvm-cov-20 workflow/run_workflow.sh`.
 
 The script builds and benchmarks `examples/bench.c`, writing all artifacts to
-`workflow-out/` (override with `OUT_DIR`). It runs ten stages:
+`workflow-out/` (override with `OUT_DIR`). It runs fourteen stages:
 
 1. Build the plain **baseline** binary (#1, `bench_baseline`): No PGO and No
    Propeller, using the common optimization/debug/link flags.
@@ -193,24 +194,39 @@ The script builds and benchmarks `examples/bench.c`, writing all artifacts to
    `-fprofile-use=... -fbasic-block-address-map` and unique internal linkage
    names. This is Propeller's analysis input; it is not benchmarked.
 5. Convert the instrumentation profile into `bench.frequencies.pb` with
-   `ipgo2propeller convert`.
-6. Run `generate_propeller_profiles --profile_type=FREQUENCIES_PROTO` to
-   produce the compiler (`cc_profile`) and linker (`ld_profile`) profiles.
-7. Build the **PGO+Propeller** binary (#2, `bench_pgo_propeller`):
-   `-fprofile-use=<profdata>` plus `-fbasic-block-sections=list=<cc_profile>`
-   and lld `--symbol-ordering-file=<ld_profile> --no-warn-symbol-ordering`.
-8. Build the **PGO-only** binary (#3, `bench_pgo_only`): `-fprofile-use` with
-   the common flags and **no** Propeller cc/ld profiles. Comparing #2 against
-   #3 isolates Propeller's contribution on top of PGO.
-9. Verify all three binaries print the same checksum and dump their section
-   headers (`readelf -SW`) and sorted symbols (`nm -n`) into
-   `workflow-out/layout/` so the resulting layout can be inspected.
-10. Benchmark the three binaries in `BENCH_RUNS` interleaved rounds with a
+   `ipgo2propeller convert --binary bench_pgo_profiled`.
+6. Run `generate_propeller_profiles --profile_type=FREQUENCIES_PROTO` against
+   `bench_pgo_profiled` to produce `bench_cc_profile.txt` and
+   `bench_ld_profile.txt`.
+7. Build a **No-PGO profile binary** (`bench_no_pgo_profiled`) with
+   `-fbasic-block-address-map`, `-funique-internal-linkage-names`, and **no**
+   `-fprofile-use`. This is the analysis input for #4; it is not benchmarked.
+8. Convert the instrumentation profile against `bench_no_pgo_profiled` into
+   `bench_no_pgo.frequencies.pb`.
+9. Run `generate_propeller_profiles --profile_type=FREQUENCIES_PROTO` against
+   `bench_no_pgo_profiled` to produce `bench_no_pgo_cc_profile.txt` and
+   `bench_no_pgo_ld_profile.txt`.
+10. Build the **PGO+Propeller** binary (#2, `bench_pgo_propeller`):
+    `-fprofile-use=<profdata>` plus the PGO `cc_profile` and `ld_profile`.
+11. Build the **PGO-only** binary (#3, `bench_pgo_only`): `-fprofile-use` with
+    the common flags and **no** Propeller cc/ld profiles. Comparing #2 against
+    #3 isolates Propeller's contribution on top of PGO.
+12. Build the **Propeller-only** binary (#4, `bench_propeller_only`): **no**
+    `-fprofile-use`, with `-fbasic-block-sections=list=<no_pgo_cc_profile>`
+    and the No-PGO `ld_profile`. Generating those profiles from the matching
+    No-PGO address-map binary keeps their basic-block IDs and CFG aligned with
+    this build.
+13. Verify all four binaries print the same checksum and dump their section
+    headers (`readelf -SW`) and sorted symbols (`nm -n`) into
+    `workflow-out/layout/` so the resulting layout can be inspected.
+14. Benchmark the four binaries in `BENCH_RUNS` interleaved rounds with a
     rotating execution order. The summary reports per-config samples,
     min/median/mean/stdev, and speedups: #2 vs #1 (full pipeline vs baseline),
-    #3 vs #1 (PGO alone vs baseline), and **#2 vs #3** (Propeller on top of
-    PGO), each with per-round paired win counts. With `USE_PERF_STAT=1`,
-    `perf stat` counters are collected for all three configs.
+    #3 vs #1 (PGO alone vs baseline), #4 vs #1 (Propeller-only with matched
+    profiles vs baseline), **#2 vs #3** (Propeller on top of PGO), and **#2 vs
+    #4** (PGO on top of Propeller-only), each with per-round paired win counts.
+    With `USE_PERF_STAT=1`, `perf stat` counters are collected for all four
+    configs.
 
 Benchmark outputs use stable labels:
 
@@ -219,6 +235,12 @@ Benchmark outputs use stable labels:
 | #1 baseline (No PGO + No Propeller) | `bench_baseline` | `times_baseline.txt` | `baseline.output` |
 | #2 PGO+Propeller (PGO + our Propeller profile) | `bench_pgo_propeller` | `times_pgo_propeller.txt` | `pgo_propeller.output` |
 | #3 PGO-only (PGO + No Propeller) | `bench_pgo_only` | `times_pgo_only.txt` | `pgo_only.output` |
+| #4 Propeller-only (No PGO + matching Propeller profile) | `bench_propeller_only` | `times_propeller_only.txt` | `propeller_only.output` |
+
+The No-PGO profile artifacts for #4 are `bench_no_pgo.frequencies.pb`,
+`bench_no_pgo_cc_profile.txt`, and `bench_no_pgo_ld_profile.txt`; the PGO
+profiles remain `bench.frequencies.pb`, `bench_cc_profile.txt`, and
+`bench_ld_profile.txt`.
 
 Useful environment overrides:
 
@@ -392,11 +414,12 @@ Two GitHub Actions workflows are included:
   the prebuilt's runtime libraries, verifies
   `tools/prebuilt/linux-x86_64/SHA256SUMS`, checks with `ldd` that all shared
   libraries resolve, and runs the full `workflow/run_workflow.sh` pipeline with
-  the committed prebuilt: conversion, Propeller cc/ld profile generation,
-  three-way rebuild (#1 baseline, #2 PGO+Propeller, #3 PGO-only),
+  the committed prebuilt: conversion for both the PGO and No-PGO analysis
+  binaries, Propeller cc/ld profile generation for each, four-way rebuild
+  (#1 baseline, #2 PGO+Propeller, #3 PGO-only, #4 Propeller-only),
   identical-output check, layout dumps, and interleaved wall-clock benchmark.
-  It validates the generated files and uploads the protobuf, profiles,
-  timings, layout dumps, built benchmark binaries, and
+  It validates the generated files and uploads both sets of protobufs and
+  profiles, timings, layout dumps, built benchmark binaries, and
   `benchmark_summary.txt`. It does **not** compile llvm-propeller.
 
 ## Tests and local verification
@@ -453,38 +476,49 @@ exactly flow-balanced.
   `--help` output was exercised.
 - The full Linux pipeline runs in GitHub Actions on `ubuntu-24.04`:
   - `ci.yml` (`linux-ipgo`) runs the LLVM 20 conversion-only smoke test.
-  - `propeller-e2e.yml` runs the complete three-way pipeline with the
+  - `propeller-e2e.yml` runs the complete four-way pipeline with the
     committed prebuilt and Clang/LLD/LLVM 23.1.8. In run
-    [`51029825390`](https://github.com/irqshake/ipgo2propeller/actions/runs/51029825390)
-    the converter emitted 85 taken edges and 21 not-taken branches (71 basic
-    blocks, 14/14 functions), and the real `generate_propeller_profiles`
-    parsed them into 14 CFGs, 71 nodes, and 108 edges while improving its
-    ext-TSP layout score (+1.4% intra-function, +0.8% inter-function). All
-    three binaries produced the same output checksum (`7529e461`).
+    [`51032290069`](https://github.com/irqshake/ipgo2propeller/actions/runs/51032290069)
+    the PGO converter emitted 85 taken edges and 21 not-taken branches (71
+    basic blocks, 14/14 functions), and `generate_propeller_profiles` parsed
+    them into 14 CFGs, 71 nodes, and 108 edges while improving its ext-TSP
+    layout score (+1.4% intra-function, +0.8% inter-function). For #4, the
+    No-PGO converter emitted 86 taken edges and 25 not-taken branches (70
+    basic blocks, 14/14 functions), and `generate_propeller_profiles` parsed
+    them into 14 CFGs and 70 nodes while improving its ext-TSP layout score
+    (+13.8% intra-function, +19.9% inter-function). All four binaries produced
+    the same output checksum (`7529e461`).
   - Layout dumps confirm the rebuilds were applied: the baseline has one
     `.text` section with functions in source order; #3 PGO-only has PGO's own
     `.text` + `.text.hot` split (large cold functions in `.text`, `main` and
-    handlers in `.text.hot`, still source order) without Propeller profiles;
-    #2 PGO+Propeller has `.text`, `.text.hot`, and `.text.split`, and its
-    `nm -n` symbol order matches `bench_ld_profile.txt` exactly (`main`,
+    handlers in `.text.hot`, still source order) without Propeller profiles.
+    #2 PGO+Propeller and #4 Propeller-only each have `.text`, `.text.hot`, and
+    `.text.split`; #2's `nm -n` symbol order matches `bench_ld_profile.txt`
+    and #4's matches `bench_no_pgo_ld_profile.txt` exactly (`main`,
     `handle_c`, `handle_d`, `handle_e`, `e_hot`, `handle_f`, `cold_cleanup`,
     `e_cold`, `handle_a`, `handle_b`, `chain_a`..`chain_d`, then `main.cold`
-    in `.text.split`). `.text` size: baseline 0x489c; #3 PGO-only `.text`
-    0x1932 + `.text.hot` 0x2f3c; #2 `.text.hot` 0x475c + `.text.split` 0x31.
-  - Three-way benchmark (7 interleaved, rotating-order rounds at 10,000,000
+    in `.text.split`). Section sizes: baseline `.text` 0x489c; #3 PGO-only
+    `.text` 0x1932 + `.text.hot` 0x2f3c; #2 `.text` 0xec + `.text.hot` 0x475c
+    + `.text.split` 0x31; #4 `.text` 0xec + `.text.hot` 0x478c + `.text.split`
+    0x25.
+  - Four-way benchmark (7 interleaved, rotating-order rounds at 10,000,000
     iterations on `examples/bench.c`):
 
     | Config | Median (ms) | Mean (ms) | Stdev (ms) | Speedup vs #1 | Rounds won |
     | --- | ---: | ---: | ---: | ---: | ---: |
-    | #1 baseline (No PGO + No Propeller) | 276.13 | 276.51 | 0.74 | — | — |
-    | #2 PGO+Propeller (PGO + our profile) | 272.64 | 272.67 | 0.29 | 1.013x | 7/7 |
-    | #3 PGO-only (PGO + No Propeller) | 273.70 | 273.70 | 0.19 | 1.009x | 7/7 |
+    | #1 baseline (No PGO + No Propeller) | 279.65 | 279.65 | 0.76 | — | — |
+    | #2 PGO+Propeller (PGO + our profile) | 270.55 | 270.90 | 1.00 | 1.034x | 7/7 |
+    | #3 PGO-only (PGO + No Propeller) | 278.91 | 279.21 | 0.66 | 1.003x | 5/7 |
+    | #4 Propeller-only (No PGO + matched profile) | 279.27 | 279.27 | 0.54 | 1.001x | 6/7 |
 
-    **#2 vs #3 = 1.004x (7/7 rounds)** — with the PGO-only reference, this
-    isolates Propeller on top of PGO. On this workload PGO alone (#3 vs #1)
-    improved by ~0.9% and PGO+Propeller by ~1.3%. This is a small demo
-    workload, and absolute times and ratios vary across CI runners; treat the
-    percentages as a pipeline sanity check, not a general speedup claim.
+    **#2 vs #3 = 1.031x (7/7 rounds)** and **#2 vs #4 = 1.032x (7/7 rounds)**.
+    With matching No-PGO profiles, #4 was essentially flat versus baseline
+    (1.001x, 6/7 rounds), avoiding the earlier regression when a PGO-derived
+    cc profile was applied to a non-PGO build. On this workload PGO alone
+    (#3 vs #1) was +0.3% and PGO+Propeller (#2 vs #1) was +3.4%. This is a
+    small demo workload, and absolute times and ratios vary across CI runners;
+    treat the percentages as a pipeline sanity check, not a general speedup
+    claim.
 
 ## Limitations and notes
 
