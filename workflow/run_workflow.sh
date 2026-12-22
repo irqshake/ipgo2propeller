@@ -27,8 +27,11 @@
 #     generate_propeller_profiles (the .llvm_bb_addr_map format evolves).
 #   - generate_propeller_profiles. On Linux x86-64 the script automatically
 #     uses the committed prebuilt at
-#     tools/prebuilt/linux-x86_64/generate_propeller_profiles when set
-#     GENERATE_PROPELLER_PROFILES is unset and no binary is on PATH. To build
+#     tools/prebuilt/linux-x86_64/generate_propeller_profiles when
+#     GENERATE_PROPELLER_PROFILES is unset and no binary is on PATH. That
+#     prebuilt is extracted from a distribution package of
+#     google/llvm-propeller and bundles its libcrypto.so.4 in the adjacent lib/
+#     directory; the script adds that directory to LD_LIBRARY_PATH. To build
 #     your own from google/llvm-propeller:
 #       git clone https://github.com/google/llvm-propeller
 #       cd llvm-propeller && cmake -G Ninja -B build && ninja -C build \
@@ -72,10 +75,20 @@ GENERATE_PROPELLER_PROFILES="${GENERATE_PROPELLER_PROFILES:-}"
 if [[ -z "$GENERATE_PROPELLER_PROFILES" ]]; then
   GENERATE_PROPELLER_PROFILES="$(command -v generate_propeller_profiles || true)"
 fi
+PREBUILT_PROPELLER_DIR="${ROOT_DIR}/tools/prebuilt/linux-x86_64"
 if [[ -z "$GENERATE_PROPELLER_PROFILES" && "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]]; then
-  PREBUILT_PROPELLER_BIN="${ROOT_DIR}/tools/prebuilt/linux-x86_64/generate_propeller_profiles"
+  PREBUILT_PROPELLER_BIN="${PREBUILT_PROPELLER_DIR}/generate_propeller_profiles"
   if [[ -x "$PREBUILT_PROPELLER_BIN" ]]; then
     GENERATE_PROPELLER_PROFILES="$PREBUILT_PROPELLER_BIN"
+  fi
+fi
+# The committed prebuilt links against OpenSSL 4 (libcrypto.so.4), which is not
+# shipped by Ubuntu 24.04. Use the library bundled next to the prebuilt binary.
+if [[ -n "$GENERATE_PROPELLER_PROFILES" && -d "${PREBUILT_PROPELLER_DIR}/lib" ]]; then
+  PREBUILT_PROPELLER_REAL="$(readlink -f "${PREBUILT_PROPELLER_DIR}/generate_propeller_profiles" 2>/dev/null || true)"
+  SELECTED_PROPELLER_REAL="$(readlink -f "$GENERATE_PROPELLER_PROFILES" 2>/dev/null || true)"
+  if [[ -n "$PREBUILT_PROPELLER_REAL" && "$SELECTED_PROPELLER_REAL" == "$PREBUILT_PROPELLER_REAL" ]]; then
+    export LD_LIBRARY_PATH="${PREBUILT_PROPELLER_DIR}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
   fi
 fi
 PYTHON="${PYTHON:-python3}"
@@ -125,7 +138,7 @@ need_tool LLVM_PROFDATA "$LLVM_PROFDATA"
 need_tool LLVM_COV "$LLVM_COV"
 need_tool PYTHON "$PYTHON"
 if [[ -z "$GENERATE_PROPELLER_PROFILES" && "$STOP_AFTER" != "convert" ]]; then
-  die "generate_propeller_profiles not found. Build it from google/llvm-propeller and set GENERATE_PROPELLER_PROFILES=/path/to/generate_propeller_profiles"
+  die "generate_propeller_profiles not found on PATH or in tools/prebuilt/linux-x86_64. Set GENERATE_PROPELLER_PROFILES=/path/to/generate_propeller_profiles"
 fi
 if [[ -n "$GENERATE_PROPELLER_PROFILES" ]]; then
   need_tool GENERATE_PROPELLER_PROFILES "$GENERATE_PROPELLER_PROFILES"

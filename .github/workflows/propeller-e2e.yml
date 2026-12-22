@@ -4,15 +4,17 @@ name: Propeller E2E
 # instrumented build -> .profdata -> FREQUENCIES_PROTO -> Propeller cc/ld
 # profiles -> PGO-only vs PGO+Propeller benchmark.
 #
-# The prebuilt binary lives in tools/prebuilt/linux-x86_64 and is refreshed by
-# the "Build Propeller Prebuilt" workflow, so this workflow does not compile
-# LLVM/Propeller on every run.
+# The prebuilt binary lives in tools/prebuilt/linux-x86_64 and was extracted
+# from a distribution package of google/llvm-propeller, so this workflow does
+# not compile LLVM/Propeller.
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
@@ -39,7 +41,7 @@ jobs:
           wget -q https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh 20
-          sudo apt-get install -y clang-20 lld-20 llvm-20
+          sudo apt-get install -y clang-20 lld-20 llvm-20 libelf1t64 libbrotli1 libzstd1
           echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
 
       - name: Set up Python
@@ -54,9 +56,14 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$PREBUILT_PROPELLER"
-          sha256sum -c tools/prebuilt/linux-x86_64/generate_propeller_profiles.sha256
+          sha256sum -c tools/prebuilt/linux-x86_64/SHA256SUMS
           file "$PREBUILT_PROPELLER"
-          ls -lh "$PREBUILT_PROPELLER"
+          ls -lh "$PREBUILT_PROPELLER" tools/prebuilt/linux-x86_64/lib/libcrypto.so.4
+          LD_LIBRARY_PATH=tools/prebuilt/linux-x86_64/lib ldd "$PREBUILT_PROPELLER" | tee /tmp/propeller_ldd.txt
+          if grep -q 'not found' /tmp/propeller_ldd.txt; then
+            echo "error: prebuilt generate_propeller_profiles has unresolved libraries" >&2
+            exit 1
+          fi
           cat tools/prebuilt/linux-x86_64/metadata.json
 
       - name: Run end-to-end workflow

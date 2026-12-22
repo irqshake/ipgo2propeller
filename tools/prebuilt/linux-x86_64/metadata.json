@@ -1,0 +1,51 @@
+{
+  "name": "generate_propeller_profiles",
+  "platform": "linux-x86_64",
+  "description": "Unmodified prebuilt of google/llvm-propeller's generate_propeller_profiles, extracted from the CachyOS llvm-propeller package. No local build is performed.",
+  "upstream_repository": "https://github.com/google/llvm-propeller",
+  "upstream_commit": "e81e4fe45bfb60fd018df97fbf3788659421980c",
+  "upstream_commit_date": "2026-07-27T19:20:44Z",
+  "package_source": "CachyOS x86_64 repository",
+  "package_name": "llvm-propeller",
+  "package_version": "20260727.e81e4fe45bf-2",
+  "package_url": "https://mirror.cachyos.org/repo/x86_64/cachyos/llvm-propeller-20260727.e81e4fe45bf-2-x86_64.pkg.tar.zst",
+  "package_sha256": "34975093437dcea36c03f5d9eeac13799e7aceeb91452eec1b33a7948cea8c95",
+  "binary_size_bytes": 24903368,
+  "binary_sha256": "989c6901f7936363d65a84a805dd89c275b1f7c5b71b9a79992ad45c11549efe",
+  "bundled_libraries": [
+    {
+      "path": "lib/libcrypto.so.4",
+      "reason": "The package is linked against OpenSSL 4 (libcrypto.so.4); Ubuntu 24.04 only ships OpenSSL 3 (libcrypto.so.3).",
+      "source": "Arch Linux core repository, openssl 4.1.1-1",
+      "package_url": "https://archlinux.org/packages/core/x86_64/openssl/download/",
+      "package_sha256": "bcacca8db9a301e33791efa8405daddec9de78c3b046b9633d5d1516b1aa0dd1",
+      "library_sha256": "18054ceab01fb11f262db5581812fb05869343b1ef7725e101960fd15d145c6f"
+    }
+  ],
+  "runtime_requirements": {
+    "min_glibc": "2.38",
+    "min_glibcxx": "3.4.32",
+    "system_libraries": [
+      "libelf.so.1",
+      "libz.so.1",
+      "libgcc_s.so.1",
+      "libstdc++.so.6",
+      "libm.so.6",
+      "libc.so.6"
+    ],
+    "bundled_library_dependencies": [
+      "libbrotlidec.so.1",
+      "libbrotlienc.so.1",
+      "libzstd.so.1",
+      "libz.so.1",
+      "libc.so.6"
+    ],
+    "ubuntu_24_04_packages": [
+      "libelf1t64",
+      "zlib1g",
+      "libbrotli1",
+      "libzstd1"
+    ],
+    "library_path": "Prepend tools/prebuilt/linux-x86_64/lib to LD_LIBRARY_PATH (workflow/run_workflow.sh does this automatically when it selects the prebuilt)."
+  }
+}

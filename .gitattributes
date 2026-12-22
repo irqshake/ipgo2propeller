@@ -12,3 +12,4 @@
 *.gz binary
 *.pb binary
 tools/prebuilt/linux-x86_64/generate_propeller_profiles binary
+tools/prebuilt/linux-x86_64/lib/libcrypto.so.4 binary

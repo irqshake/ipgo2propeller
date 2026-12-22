@@ -86,26 +86,46 @@ the machine basic blocks of a target ELF built with
 
 ### Prebuilt `generate_propeller_profiles`
 
+`google/llvm-propeller` does not publish releases, tags, or prebuilt binaries,
+and `generate_propeller_profiles` is not part of the LLVM release tools. The
+Linux x86-64 binary in `tools/prebuilt/linux-x86_64/` is therefore extracted
+unmodified from the CachyOS `llvm-propeller` distribution package
+(`20260727.e81e4fe45bf-2`), which builds upstream `google/llvm-propeller`
+commit `e81e4fe45bfb60fd018df97fbf3788659421980c`. Neither this repository nor
+its workflows compile LLVM or Propeller.
+
 `tools/prebuilt/linux-x86_64/` contains:
 
-- `generate_propeller_profiles` — stripped 64-bit Linux ELF executable built
-  from `google/llvm-propeller` at the pinned commit recorded in
-  `metadata.json`.
-- `metadata.json` — Propeller commit, LLVM commit fetched by Propeller's CMake,
-  build date, size and SHA-256.
-- `generate_propeller_profiles.sha256` — checksum verified by the E2E workflow
-  before use (`sha256sum -c tools/prebuilt/linux-x86_64/generate_propeller_profiles.sha256`).
-- `README.md` — generated notes for the prebuilt.
+- `generate_propeller_profiles` — unmodified 64-bit Linux ELF executable from
+  the package (24,903,368 bytes, SHA-256
+  `989c6901f7936363d65a84a805dd89c275b1f7c5b71b9a79992ad45c11549efe`).
+- `lib/libcrypto.so.4` — unmodified OpenSSL 4 runtime library from the Arch
+  Linux `openssl` 4.1.1-1 package. The distribution binary links
+  `libcrypto.so.4`, while Ubuntu 24.04 only ships `libcrypto.so.3`.
+- `SHA256SUMS` — checksums for the binary and bundled library, verified by the
+  E2E workflow (`sha256sum -c tools/prebuilt/linux-x86_64/SHA256SUMS`).
+- `metadata.json` — upstream commit, package URLs and checksums, runtime
+  requirements.
+- `README.md`, `LICENSE-llvm-propeller.txt`, `lib/LICENSE-OpenSSL.txt` —
+  provenance and license notes.
 
-The E2E workflow and `workflow/run_workflow.sh` use this binary directly, so a
-normal CI run does not build LLVM or Propeller. To refresh it, trigger the
-**Build Propeller Prebuilt** workflow (`.github/workflows/build-propeller-prebuilt.yml`)
-with the desired `propeller_commit` and `update_main=true` (the default).
-That workflow builds `generate_propeller_profiles` against Propeller's pinned
-LLVM, strips it, uploads an artifact, and commits the updated directory to
-`main`. ccache is cached between builds.
+`workflow/run_workflow.sh` picks this binary automatically on Linux x86-64 when
+`GENERATE_PROPELLER_PROFILES` is unset and no `generate_propeller_profiles` is
+on `PATH`, and prepends `lib/` to `LD_LIBRARY_PATH`. To run the binary directly:
 
-To build manually instead:
+```bash
+LD_LIBRARY_PATH=tools/prebuilt/linux-x86_64/lib \
+  tools/prebuilt/linux-x86_64/generate_propeller_profiles --help
+```
+
+On Ubuntu 24.04 install its system runtime dependencies with
+`sudo apt-get install -y libelf1t64 zlib1g libbrotli1 libzstd1` (the binary
+needs glibc >= 2.38 and GLIBCXX >= 3.4.32). To refresh the prebuilt, download a
+newer distribution package built from `google/llvm-propeller`, extract
+`usr/bin/generate_propeller_profiles`, update `metadata.json`, `SHA256SUMS`,
+and the directory README, and re-run the Propeller E2E workflow.
+
+To build `generate_propeller_profiles` yourself instead:
 
 ```bash
 git clone https://github.com/google/llvm-propeller
@@ -137,7 +157,9 @@ python3 -m pip install -r requirements.txt
 
 On Linux x86-64 the committed prebuilt generator is picked up automatically
 when `GENERATE_PROPELLER_PROFILES` is unset and no `generate_propeller_profiles`
-is on `PATH`:
+is on `PATH`. Install the small set of runtime libraries it needs (see
+[Prebuilt `generate_propeller_profiles`](#prebuilt-generate_propeller_profiles))
+and run:
 
 ```bash
 workflow/run_workflow.sh          # or: bash workflow/run_workflow.sh
@@ -333,7 +355,7 @@ address and duplicate edges are merged.
 
 ## Continuous integration
 
-Three GitHub Actions workflows are included:
+Two GitHub Actions workflows are included:
 
 - **`.github/workflows/ci.yml`** runs on every push and pull request:
   - `pytest` on Ubuntu (Python 3.10, 3.12, 3.13) and Windows (Python 3.13),
@@ -344,20 +366,15 @@ Three GitHub Actions workflows are included:
     `.llvm_bb_addr_map`, conversion to `bench.frequencies.pb`), validates the
     decoded protobuf, and uploads the generated artifacts.
 - **`.github/workflows/propeller-e2e.yml`** runs on pushes to `main`, pull
-  requests and `workflow_dispatch`. It installs LLVM 20, verifies the committed
-  prebuilt `generate_propeller_profiles` checksum, and runs the full
-  `workflow/run_workflow.sh` pipeline: conversion, Propeller cc/ld profile
-  generation, PGO-only vs PGO+Propeller rebuild, identical-output check, and
-  wall-clock benchmark. It validates the generated files and uploads the
-  protobuf, profiles, and `benchmark_summary.txt`. It does **not** compile
+  requests, a weekly schedule, and `workflow_dispatch`. It installs LLVM 20 and
+  the prebuilt's runtime libraries, verifies
+  `tools/prebuilt/linux-x86_64/SHA256SUMS`, checks with `ldd` that all shared
+  libraries resolve, and runs the full `workflow/run_workflow.sh` pipeline with
+  the committed prebuilt: conversion, Propeller cc/ld profile generation,
+  PGO-only vs PGO+Propeller rebuild, identical-output check, and wall-clock
+  benchmark. It validates the generated files and uploads the protobuf,
+  profiles, timings, and `benchmark_summary.txt`. It does **not** compile
   llvm-propeller.
-- **`.github/workflows/build-propeller-prebuilt.yml`** is a manual workflow
-  (`workflow_dispatch`) that builds `generate_propeller_profiles` from a
-  selected `google/llvm-propeller` commit against Propeller's pinned LLVM,
-  strips it, uploads an artifact, and (when `update_main=true`) commits the
-  updated binary, metadata, checksum, and README to
-  `tools/prebuilt/linux-x86_64/` on `main`. ccache is cached between builds.
-  Use it to refresh the prebuilt binary when updating Propeller.
 
 ## Tests and local verification
 
@@ -463,7 +480,7 @@ ipgo2propeller/       Python package
   cli.py              `ipgo2propeller convert` CLI
 examples/bench.c      Layout-sensitive Linux benchmark workload
 workflow/run_workflow.sh  End-to-end Linux iPGO -> Propeller workflow
-tools/prebuilt/linux-x86_64/  Committed prebuilt generate_propeller_profiles
-.github/workflows/    CI, Propeller E2E, and prebuilt-builder workflows
+tools/prebuilt/linux-x86_64/  Prebuilt generate_propeller_profiles, libcrypto.so.4, metadata
+.github/workflows/    CI and Propeller E2E workflows
 tests/                Unit/integration tests and committed fixture
 ```
