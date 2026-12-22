@@ -25,7 +25,11 @@
 #     llvm-profdata, llvm-cov, and lld (ld.lld) on PATH or set below.
 #     Prefer the same LLVM revision as the one linked into
 #     generate_propeller_profiles (the .llvm_bb_addr_map format evolves).
-#   - generate_propeller_profiles built from google/llvm-propeller:
+#   - generate_propeller_profiles. On Linux x86-64 the script automatically
+#     uses the committed prebuilt at
+#     tools/prebuilt/linux-x86_64/generate_propeller_profiles when set
+#     GENERATE_PROPELLER_PROFILES is unset and no binary is on PATH. To build
+#     your own from google/llvm-propeller:
 #       git clone https://github.com/google/llvm-propeller
 #       cd llvm-propeller && cmake -G Ninja -B build && ninja -C build \
 #           generate_propeller_profiles
@@ -40,7 +44,7 @@
 #   CC                          C compiler                     [clang]
 #   LLVM_PROFDATA               llvm-profdata executable       [from PATH]
 #   LLVM_COV                    llvm-cov executable            [from PATH]
-#   GENERATE_PROPELLER_PROFILES generate_propeller_profiles    [from PATH]
+#   GENERATE_PROPELLER_PROFILES generate_propeller_profiles    [from PATH, else prebuilt]
 #   PYTHON                      Python interpreter             [python3]
 #   SRC                         benchmark source               [examples/bench.c]
 #   OUT_DIR                     output directory               [workflow-out]
@@ -64,7 +68,16 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CC="${CC:-clang}"
 LLVM_PROFDATA="${LLVM_PROFDATA:-$(command -v llvm-profdata || true)}"
 LLVM_COV="${LLVM_COV:-$(command -v llvm-cov || true)}"
-GENERATE_PROPELLER_PROFILES="${GENERATE_PROPELLER_PROFILES:-$(command -v generate_propeller_profiles || true)}"
+GENERATE_PROPELLER_PROFILES="${GENERATE_PROPELLER_PROFILES:-}"
+if [[ -z "$GENERATE_PROPELLER_PROFILES" ]]; then
+  GENERATE_PROPELLER_PROFILES="$(command -v generate_propeller_profiles || true)"
+fi
+if [[ -z "$GENERATE_PROPELLER_PROFILES" && "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]]; then
+  PREBUILT_PROPELLER_BIN="${ROOT_DIR}/tools/prebuilt/linux-x86_64/generate_propeller_profiles"
+  if [[ -x "$PREBUILT_PROPELLER_BIN" ]]; then
+    GENERATE_PROPELLER_PROFILES="$PREBUILT_PROPELLER_BIN"
+  fi
+fi
 PYTHON="${PYTHON:-python3}"
 SRC="${SRC:-${ROOT_DIR}/examples/bench.c}"
 OUT_DIR="${OUT_DIR:-${ROOT_DIR}/workflow-out}"

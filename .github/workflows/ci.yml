@@ -114,5 +114,4 @@ jobs:
             workflow-out/bench.frequencies.txtproto
             workflow-out/tool_versions.txt
             workflow-out/profile_run.txt
-            workflow-out/benchmark_summary.txt
           if-no-files-found: ignore

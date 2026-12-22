@@ -11,3 +11,4 @@
 *.elf binary
 *.gz binary
 *.pb binary
+tools/prebuilt/linux-x86_64/generate_propeller_profiles binary

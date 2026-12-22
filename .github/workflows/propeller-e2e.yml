@@ -1,43 +1,41 @@
 name: Propeller E2E
 
-# Full Linux pipeline: instrumented build -> .profdata -> FREQUENCIES_PROTO ->
-# generate_propeller_profiles -> PGO-only vs PGO+Propeller benchmark.
+# Full Linux pipeline using the committed prebuilt generate_propeller_profiles:
+# instrumented build -> .profdata -> FREQUENCIES_PROTO -> Propeller cc/ld
+# profiles -> PGO-only vs PGO+Propeller benchmark.
 #
-# This workflow builds google/llvm-propeller (including its pinned LLVM) from
-# source, so it is run manually or weekly rather than on every push. The first
-# run takes a while; ccache is reused on later runs.
+# The prebuilt binary lives in tools/prebuilt/linux-x86_64 and is refreshed by
+# the "Build Propeller Prebuilt" workflow, so this workflow does not compile
+# LLVM/Propeller on every run.
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: propeller-e2e
-  cancel-in-progress: false
+  group: propeller-e2e-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
-  PROPELLER_REPO: google/llvm-propeller
-  PROPELLER_COMMIT: e53c1194ace6308822a3736626dc50bb89013205
+  PREBUILT_PROPELLER: tools/prebuilt/linux-x86_64/generate_propeller_profiles
 
 jobs:
   end-to-end:
     name: Linux iPGO -> Propeller -> benchmark
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install LLVM 20 and build prerequisites
+      - name: Install LLVM 20 toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            wget lsb-release software-properties-common gnupg \
-            ninja-build libelf-dev libssl-dev libzstd-dev ccache
+          sudo apt-get install -y wget lsb-release software-properties-common gnupg
           wget -q https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh 20
@@ -52,50 +50,57 @@ jobs:
       - name: Install converter
         run: python -m pip install -e .
 
-      - name: Checkout llvm-propeller
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ env.PROPELLER_REPO }}
-          ref: ${{ env.PROPELLER_COMMIT }}
-          path: llvm-propeller
-
-      - name: Cache ccache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ccache
-          key: propeller-ccache-${{ runner.os }}-${{ env.PROPELLER_COMMIT }}-${{ github.run_id }}
-          restore-keys: |
-            propeller-ccache-${{ runner.os }}-${{ env.PROPELLER_COMMIT }}-
-            propeller-ccache-${{ runner.os }}-
-
-      - name: Configure llvm-propeller
-        working-directory: llvm-propeller
+      - name: Verify prebuilt generate_propeller_profiles
         run: |
-          ccache --max-size=2G
-          cmake -G Ninja -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang-20 \
-            -DCMAKE_CXX_COMPILER=clang++-20 \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
-            -DLLVM_TARGETS_TO_BUILD=X86
-
-      - name: Build generate_propeller_profiles
-        working-directory: llvm-propeller
-        run: |
-          ccache --zero-stats
-          ninja -C build generate_propeller_profiles
-          ccache --show-stats
+          set -euo pipefail
+          chmod +x "$PREBUILT_PROPELLER"
+          sha256sum -c tools/prebuilt/linux-x86_64/generate_propeller_profiles.sha256
+          file "$PREBUILT_PROPELLER"
+          ls -lh "$PREBUILT_PROPELLER"
+          cat tools/prebuilt/linux-x86_64/metadata.json
 
       - name: Run end-to-end workflow
         env:
-          GENERATE_PROPELLER_PROFILES: ${{ github.workspace }}/llvm-propeller/build/generate_propeller_profiles
+          GENERATE_PROPELLER_PROFILES: ${{ github.workspace }}/tools/prebuilt/linux-x86_64/generate_propeller_profiles
           PROFILE_ITERS: "2000000"
           BENCH_ITERS: "10000000"
           BENCH_RUNS: "5"
           BENCH_WARMUP: "1"
         run: workflow/run_workflow.sh
+
+      - name: Validate workflow outputs
+        run: |
+          set -euo pipefail
+          for f in \
+            bench.frequencies.pb \
+            bench.frequencies.txtproto \
+            bench_cc_profile.txt \
+            bench_ld_profile.txt \
+            benchmark_summary.txt \
+            times_pgo_only.txt \
+            times_pgo_propeller.txt
+          do
+            if [ ! -s "workflow-out/$f" ]; then
+              echo "error: missing or empty workflow-out/$f" >&2
+              exit 1
+            fi
+          done
+          grep -q '^output: iterations=10000000 checksum=' workflow-out/benchmark_summary.txt
+          grep -q '^speedup (PGO-only median / PGO+Propeller median): ' workflow-out/benchmark_summary.txt
+          python - <<'PY'
+          from pathlib import Path
+          from ipgo2propeller.proto import decode_branch_frequencies
+
+          freqs = decode_branch_frequencies(
+              Path("workflow-out/bench.frequencies.pb").read_bytes()
+          )
+          assert freqs.taken, "no taken branches decoded"
+          assert freqs.not_taken, "no not-taken branches decoded"
+          print(
+              f"proto taken_edges={len(freqs.taken)} "
+              f"not_taken_edges={len(freqs.not_taken)}"
+          )
+          PY
 
       - name: Upload artifacts
         if: always()
@@ -110,4 +115,6 @@ jobs:
             workflow-out/bench_ld_profile.txt
             workflow-out/tool_versions.txt
             workflow-out/profile_run.txt
+            workflow-out/times_pgo_only.txt
+            workflow-out/times_pgo_propeller.txt
           if-no-files-found: ignore
