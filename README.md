@@ -423,7 +423,7 @@ eight-target jump table. The only warnings are the unmatched `_start` and a
 known loop-rotation flow residual in the small `handle_d` loop; counts remain
 exactly flow-balanced.
 
-### What was verified locally
+### Verification status
 
 - All 75 tests pass on Windows with Python 3.13 against the committed
   cross-compiled Linux ELF and real instrumentation profile JSON.
@@ -431,10 +431,20 @@ exactly flow-balanced.
   checked byte-for-byte round-trip.
 - `workflow/run_workflow.sh` was syntax-checked with `bash -n` and its
   `--help` output was exercised.
-- The full Linux end-to-end pipeline (building/running the instrumented Linux
-  binary, `generate_propeller_profiles`, Propeller relink and benchmarks)
-  requires the Linux LLVM/Propeller toolchain and was not executed in this
-  Windows development environment.
+- The full Linux pipeline runs in GitHub Actions on `ubuntu-24.04`:
+  - `ci.yml` (`linux-ipgo`) runs the LLVM 20 conversion-only smoke test.
+  - `propeller-e2e.yml` runs the complete pipeline with the committed prebuilt
+    and Clang/LLD/LLVM 23.1.8. In run
+    [`51020021653`](https://github.com/irqshake/ipgo2propeller/actions/runs/51020021653)
+    the converter emitted 85 taken edges and 21 not-taken branches (71 basic
+    blocks, 14/14 functions), and the real `generate_propeller_profiles`
+    parsed them into 14 CFGs, 71 nodes, and 108 edges while improving its
+    ext-TSP layout score (+1.4% intra-function, +0.8% inter-function). The
+    PGO-only and PGO+Propeller binaries produced the same output checksum
+    (`7529e461`). On the tiny `examples/bench.c` workload the median wall time
+    was 258.63 ms (PGO-only) vs 262.39 ms (PGO+Propeller), i.e. 0.986x — the
+    demo validates the end-to-end integration, not a speedup on this small
+    benchmark.
 
 ## Limitations and notes
 
