@@ -17,9 +17,9 @@ The repository also contains:
 - `examples/bench.c` — a small layout-sensitive C workload for the demo.
 - `workflow/run_workflow.sh` — a Linux end-to-end workflow:
   baseline + instrumented build → `.profdata` → `FREQUENCIES_PROTO` →
-  `generate_propeller_profiles` → three-way benchmark (#1 No PGO + No
+  `generate_propeller_profiles` → four-way benchmark (#1 No PGO + No
   Propeller, #2 No PGO + our Propeller profile, #3 PGO + our Propeller
-  profile).
+  profile, #4 PGO-only).
 - `tools/prebuilt/linux-x86_64/generate_propeller_profiles` — a stripped
   prebuilt of Propeller's profile generator used by the Linux workflow and
   GitHub Actions so LLVM/Propeller do not have to be compiled on every run.
@@ -181,7 +181,7 @@ If your LLVM tools are version-suffixed, override them, e.g.
 `CC=clang-20 LLVM_PROFDATA=llvm-profdata-20 LLVM_COV=llvm-cov-20 workflow/run_workflow.sh`.
 
 The script builds and benchmarks `examples/bench.c`, writing all artifacts to
-`workflow-out/` (override with `OUT_DIR`). It runs ten stages:
+`workflow-out/` (override with `OUT_DIR`). It runs eleven stages:
 
 1. Build the plain **baseline** binary (#1, `bench_baseline`): No PGO and No
    Propeller, using the common optimization/debug/link flags.
@@ -203,15 +203,19 @@ The script builds and benchmarks `examples/bench.c`, writing all artifacts to
    using our Propeller profiles.
 8. Build the **PGO+Propeller** binary (#3, `bench_pgo_propeller`): adds
    `-fprofile-use=<profdata>` to the same Propeller build.
-9. Verify all three binaries print the same checksum and dump their section
-   headers (`readelf -SW`) and sorted symbols (`nm -n`) into
-   `workflow-out/layout/` so the resulting layout can be inspected.
-10. Benchmark the three binaries in `BENCH_RUNS` interleaved rounds with a
+9. Build the **PGO-only** binary (#4, `bench_pgo_only`): `-fprofile-use` with
+   the common flags and **no** Propeller cc/ld profiles. Comparing #3 against
+   #4 isolates Propeller's contribution on top of PGO.
+10. Verify all four binaries print the same checksum and dump their section
+    headers (`readelf -SW`) and sorted symbols (`nm -n`) into
+    `workflow-out/layout/` so the resulting layout can be inspected.
+11. Benchmark the four binaries in `BENCH_RUNS` interleaved rounds with a
     rotating execution order. The summary reports per-config samples,
     min/median/mean/stdev, and speedups: #2 vs #1 (does our Propeller profile
-    alone help?), #3 vs #1 (full pipeline vs baseline), and #3 vs #2 (PGO on
-    top), each with per-round paired win counts. With `USE_PERF_STAT=1`,
-    `perf stat` counters are collected for all three configs.
+    alone help?), #3 vs #1 (full pipeline vs baseline), #4 vs #1 (PGO alone vs
+    baseline), #3 vs #2 (PGO on top of Propeller-only), and **#3 vs #4**
+    (Propeller on top of PGO), each with per-round paired win counts. With
+    `USE_PERF_STAT=1`, `perf stat` counters are collected for all four configs.
 
 Benchmark outputs use stable labels:
 
@@ -220,6 +224,7 @@ Benchmark outputs use stable labels:
 | #1 baseline (No PGO + No Propeller) | `bench_baseline` | `times_baseline.txt` | `baseline.output` |
 | #2 Propeller-only (No PGO + our Propeller profile) | `bench_propeller_only` | `times_propeller_only.txt` | `propeller_only.output` |
 | #3 PGO+Propeller (PGO + our Propeller profile) | `bench_pgo_propeller` | `times_pgo_propeller.txt` | `pgo_propeller.output` |
+| #4 PGO-only (PGO + No Propeller) | `bench_pgo_only` | `times_pgo_only.txt` | `pgo_only.output` |
 
 Useful environment overrides:
 
@@ -394,8 +399,9 @@ Two GitHub Actions workflows are included:
   `tools/prebuilt/linux-x86_64/SHA256SUMS`, checks with `ldd` that all shared
   libraries resolve, and runs the full `workflow/run_workflow.sh` pipeline with
   the committed prebuilt: conversion, Propeller cc/ld profile generation,
-  three-way rebuild (#1 baseline, #2 Propeller-only, #3 PGO+Propeller),
-  identical-output check, layout dumps, and interleaved wall-clock benchmark.
+  four-way rebuild (#1 baseline, #2 Propeller-only, #3 PGO+Propeller,
+  #4 PGO-only), identical-output check, layout dumps, and interleaved
+  wall-clock benchmark.
   It validates the generated files and uploads the protobuf, profiles,
   timings, layout dumps, built benchmark binaries, and
   `benchmark_summary.txt`. It does **not** compile llvm-propeller.
