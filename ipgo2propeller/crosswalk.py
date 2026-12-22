@@ -421,6 +421,7 @@ class CrosswalkAnalyzer:
                     if bb.jump_table_targets:
                         self.stats.jump_tables_resolved += 1
                     else:
+                        self.stats.unresolved_jumps += 1
                         self.stats.warn(
                             f"indirect jump (e.g. jump table) at {bb.address:#x} in "
                             f"{analysis.name} is not resolved to concrete edges"
@@ -431,34 +432,59 @@ class CrosswalkAnalyzer:
     def _resolve_jump_table(
         self, analysis: FunctionAnalysis, bb: MachineBB
     ) -> list[int]:
-        """Read a detected x86-64 jump table and return target BB indices."""
-        base = bb.disasm.jump_table_base
+        """Read a detected jump table and return target BB indices.
+
+        Supports relative tables (x86-64 signed 4-byte offsets and the
+        AArch64 1/2/4-byte signed or unsigned offsets scaled by ``shift`` and
+        based at ``anchor``) as well as absolute 4/8-byte pointer tables.
+        """
+        disasm = bb.disasm
+        base = disasm.jump_table_base
         if base is None:
             return []
-        entry_size = bb.disasm.jump_table_entry_size
-        relative = bb.disasm.jump_table_relative
+        entry_size = disasm.jump_table_entry_size
+        if entry_size not in (1, 2, 4, 8):
+            return []
+        relative = disasm.jump_table_relative
+        anchor = disasm.jump_table_anchor
+        if anchor is None:
+            anchor = base
+        signed = disasm.jump_table_entry_signed
+        shift = disasm.jump_table_entry_shift
+        if relative:
+            formats = {
+                (1, True): "<b",
+                (1, False): "<B",
+                (2, True): "<h",
+                (2, False): "<H",
+                (4, True): "<i",
+                (4, False): "<I",
+                (8, True): "<q",
+                (8, False): "<Q",
+            }
+            fmt = formats[(entry_size, signed)]
+        elif entry_size in (4, 8):
+            fmt = "<I" if entry_size == 4 else "<Q"
+        else:
+            return []
         mask = (1 << (8 * self.image.address_size)) - 1
         targets: list[int] = []
         seen_counts: dict[int, int] = {}
         # Bound the scan so a missing terminator cannot run away.
-        for index in range(1024):
+        for index in range(4096):
             raw = self.image.read_vaddr(base + index * entry_size, entry_size)
             if len(raw) < entry_size:
                 break
-            if entry_size == 4:
-                if relative:
-                    (value,) = struct.unpack("<i", raw)
-                    target = (base + value) & mask
-                else:
-                    (value,) = struct.unpack("<I", raw)
-                    target = value
+            (value,) = struct.unpack(fmt, raw)
+            if relative:
+                target = (anchor + (value << shift)) & mask
             else:
-                (target,) = struct.unpack("<Q", raw)
+                target = value & mask
             target_index = analysis.bb_by_addr.get(target)
             if target_index is None:
                 break
             seen_counts[target_index] = seen_counts.get(target_index, 0) + 1
-            if seen_counts[target_index] > 8:
+            if seen_counts[target_index] > 64:
                 break
             targets.append(target_index)
         return targets

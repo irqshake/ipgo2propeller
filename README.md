@@ -65,9 +65,10 @@ the machine basic blocks of a target ELF built with
    source region was merged, split or loop-rotated by the optimizer are
    corrected automatically.
 4. **Control-transfer synthesis** — Direct calls, tail calls, returns from
-   multiple `ret` blocks, noreturn functions, and x86-64 relative/absolute
-   jump tables are emitted as Propeller taken-branch edges. Calls and their
-   return edges balance the block weights Propeller uses to infer fallthroughs.
+   multiple `ret` blocks, noreturn functions, and x86-64/AArch64 relative and
+   absolute jump tables are emitted as Propeller taken-branch edges. Calls and
+   their return edges balance the block weights Propeller uses to infer
+   fallthroughs.
 
 ## Requirements
 
@@ -439,9 +440,10 @@ The test-suite covers:
 - `tests/test_coverage.py` — `llvm-cov export` JSON ingestion, region/branch
   matching, line/column containment.
 - `tests/test_disasm.py` — x86-64/AArch64 branch, call, return and jump-table
-  classification.
+  classification, including LLVM/GCC AArch64 switch-table sequences.
 - `tests/test_crosswalk.py` — Hamilton apportionment, name matching with
-  `<file>:` prefixes and `.__uniq.<hash>` suffixes, duplicate local names.
+  `<file>:` prefixes and `.__uniq.<hash>` suffixes, duplicate local names, and
+  AArch64 jump-table resolution and unresolved-jump accounting.
 - `tests/test_frequencies.py` — branch/jump/call/return/noreturn/jump-table
   edge emission.
 - `tests/test_integration.py` — CLI end-to-end conversion on the committed
@@ -527,8 +529,15 @@ exactly flow-balanced.
   recent `lld`). Mach-O and PE are not supported.
 - **Jump tables**: the common x86-64 PIC pattern (`lea` table base, indexed
   4-byte relative or 8-byte absolute load, `add` base, indirect `jmp`) is
-  resolved. Other indirect-jump shapes and AArch64 jump tables are reported as
-  unresolved in `--stats` and are not given synthetic edges.
+  resolved. Common AArch64 LLVM and GCC switch tables are also resolved:
+  `adrp`+`add` (or `adr`) table address, an `adr` target anchor, indexed
+  `ldrb`/`ldrh`/`ldrsw`/`ldr` loads with zero/sign-extended 1/2/4-byte entries,
+  scaled `add` (`lsl #2`, `sxtb`/`sxth`/`sxtw`), and `br`; absolute 8-byte
+  pointer tables (`ldr xN` + `br xN`) are handled as well. Other indirect-jump
+  shapes (for example unindexed computed branches, `movz`/`movk`
+  large-code-model table bases, or tables reached through a GOT/literal load)
+  are counted in `unresolved-jumps` in `--stats` and are not given synthetic
+  edges.
 - **Profile/binary coherence**: the `.profdata` counters must come from the same
   source and optimization/linkage flags as the target profile binary. Use
   `-funique-internal-linkage-names` on both the instrumented and PGO builds.
@@ -560,7 +569,7 @@ ipgo2propeller/       Python package
   bbaddrmap.py        .llvm_bb_addr_map decoder (versions 2-5)
   elf.py              ELF sections, symbols, DWARF line table, BB map view
   coverage.py         llvm-cov export ingestion + region/branch matching
-  disasm.py           capstone disassembly, terminators, calls, x86 jump tables
+  disasm.py           capstone disassembly, terminators, calls, x86/AArch64 jump tables
   crosswalk.py        name matching, source-to-machine crosswalk, flow solver
   frequencies.py      Propeller edge emission, call/return synthesis
   proto.py            BranchFrequenciesProto binary encode/decode, textproto
