@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ipgo2propeller"
+version = "0.1.0"
+description = "Convert LLVM instrumentation PGO profiles into Propeller FREQUENCIES_PROTO data"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pyelftools>=0.30",
+    "capstone>=5.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+ipgo2propeller = "ipgo2propeller.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ipgo2propeller*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

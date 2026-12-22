@@ -1,0 +1,113 @@
+name: Propeller E2E
+
+# Full Linux pipeline: instrumented build -> .profdata -> FREQUENCIES_PROTO ->
+# generate_propeller_profiles -> PGO-only vs PGO+Propeller benchmark.
+#
+# This workflow builds google/llvm-propeller (including its pinned LLVM) from
+# source, so it is run manually or weekly rather than on every push. The first
+# run takes a while; ccache is reused on later runs.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: propeller-e2e
+  cancel-in-progress: false
+
+env:
+  PROPELLER_REPO: google/llvm-propeller
+  PROPELLER_COMMIT: e53c1194ace6308822a3736626dc50bb89013205
+
+jobs:
+  end-to-end:
+    name: Linux iPGO -> Propeller -> benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LLVM 20 and build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            wget lsb-release software-properties-common gnupg \
+            ninja-build libelf-dev libssl-dev libzstd-dev ccache
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 20
+          sudo apt-get install -y clang-20 lld-20 llvm-20
+          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install converter
+        run: python -m pip install -e .
+
+      - name: Checkout llvm-propeller
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PROPELLER_REPO }}
+          ref: ${{ env.PROPELLER_COMMIT }}
+          path: llvm-propeller
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: propeller-ccache-${{ runner.os }}-${{ env.PROPELLER_COMMIT }}-${{ github.run_id }}
+          restore-keys: |
+            propeller-ccache-${{ runner.os }}-${{ env.PROPELLER_COMMIT }}-
+            propeller-ccache-${{ runner.os }}-
+
+      - name: Configure llvm-propeller
+        working-directory: llvm-propeller
+        run: |
+          ccache --max-size=2G
+          cmake -G Ninja -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-20 \
+            -DCMAKE_CXX_COMPILER=clang++-20 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
+            -DLLVM_TARGETS_TO_BUILD=X86
+
+      - name: Build generate_propeller_profiles
+        working-directory: llvm-propeller
+        run: |
+          ccache --zero-stats
+          ninja -C build generate_propeller_profiles
+          ccache --show-stats
+
+      - name: Run end-to-end workflow
+        env:
+          GENERATE_PROPELLER_PROFILES: ${{ github.workspace }}/llvm-propeller/build/generate_propeller_profiles
+          PROFILE_ITERS: "2000000"
+          BENCH_ITERS: "10000000"
+          BENCH_RUNS: "5"
+          BENCH_WARMUP: "1"
+        run: workflow/run_workflow.sh
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: propeller-e2e-artifacts
+          path: |
+            workflow-out/benchmark_summary.txt
+            workflow-out/bench.frequencies.pb
+            workflow-out/bench.frequencies.txtproto
+            workflow-out/bench_cc_profile.txt
+            workflow-out/bench_ld_profile.txt
+            workflow-out/tool_versions.txt
+            workflow-out/profile_run.txt
+          if-no-files-found: ignore
