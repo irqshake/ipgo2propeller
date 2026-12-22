@@ -34,15 +34,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install LLVM 20 toolchain
+      - name: Install LLVM 23 toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y wget lsb-release software-properties-common gnupg
           wget -q https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
-          sudo ./llvm.sh 20
-          sudo apt-get install -y clang-20 lld-20 llvm-20 libelf1t64 libbrotli1 libzstd1
-          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
+          sudo ./llvm.sh 23
+          sudo apt-get install -y clang-23 lld-23 llvm-23 libelf1t64 libbrotli1 libzstd1
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
 
       - name: Set up Python
         uses: actions/setup-python@v7

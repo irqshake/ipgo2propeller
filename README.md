@@ -79,10 +79,13 @@ the machine basic blocks of a target ELF built with
     [`google/llvm-propeller`](https://github.com/google/llvm-propeller). On
     Linux x86-64, `workflow/run_workflow.sh` and CI use the committed prebuilt
     binary described below unless you override `GENERATE_PROPELLER_PROFILES`.
-  - Prefer the same LLVM revision for clang/lld/llvm-cov and the LLVM linked
-    into `generate_propeller_profiles`; `.llvm_bb_addr_map` encodings evolve
-    across releases. The CI workflows install Clang/LLD/LLVM 20 from
-    `apt.llvm.org`.
+  - Prefer a recent LLVM revision for clang/lld/llvm-cov; `.llvm_bb_addr_map`
+    encodings and Propeller consumer profiles evolve across releases. The
+    prebuilt generator writes grouped-branch (`g`) entries in its compiler
+    profile; rebuilding with `-fbasic-block-sections=list=` requires Clang 23
+    or newer (Clang 20 rejects the `g` specifier). `ci.yml` uses LLVM 20 for
+    the conversion-only job and `propeller-e2e.yml` uses LLVM 23 for the full
+    rebuild/benchmark pipeline, both from `apt.llvm.org`.
 
 ### Prebuilt `generate_propeller_profiles`
 
@@ -366,7 +369,7 @@ Two GitHub Actions workflows are included:
     `.llvm_bb_addr_map`, conversion to `bench.frequencies.pb`), validates the
     decoded protobuf, and uploads the generated artifacts.
 - **`.github/workflows/propeller-e2e.yml`** runs on pushes to `main`, pull
-  requests, a weekly schedule, and `workflow_dispatch`. It installs LLVM 20 and
+  requests, a weekly schedule, and `workflow_dispatch`. It installs LLVM 23 and
   the prebuilt's runtime libraries, verifies
   `tools/prebuilt/linux-x86_64/SHA256SUMS`, checks with `ldd` that all shared
   libraries resolve, and runs the full `workflow/run_workflow.sh` pipeline with
